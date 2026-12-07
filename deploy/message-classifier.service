@@ -1,0 +1,19 @@
+[Unit]
+Description=Telegram support message classifier
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=message-classifier
+StateDirectoryMode=0700
+WorkingDirectory=/opt/message-classifier
+EnvironmentFile=/etc/message-classifier.env
+ExecStart=/opt/message-classifier/.venv/bin/python -m bot
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
