@@ -1,0 +1,29 @@
+name: Release to Helsinki
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: python3 -m pip install -r requirements.txt
+      - run: python3 -m compileall -q bot database llm
+      - name: Check Telegram help handler
+        run: |
+          python3 - <<'PY'
+          from unittest.mock import Mock
+          from bot.__main__ import handle
+
+          telegram = Mock()
+          handle({"message": {"chat": {"type": "private", "id": 1},
+                              "from": {"id": 1}, "text": "/help"}},
+                 telegram, None, None)
+          telegram.send.assert_called_once()
+          assert "/history" in telegram.send.call_args.args[1]
+          PY

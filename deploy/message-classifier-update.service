@@ -1,0 +1,9 @@
+[Unit]
+Description=Install verified AlexSupportSortBot release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/message-classifier-update.py
+TimeoutStartSec=90

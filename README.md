@@ -68,3 +68,73 @@ sudo journalctl -u message-classifier.service -n 30 --no-pager
 ```
 
 Файл `/etc/message-classifier.env` должен содержать те же переменные, что и `.env.example`. Служба хранит базу в каталоге состояния systemd `message-classifier`. После запуска отправьте боту тестовый текст, затем `/history`.
+
+### Автоматическое обновление на Хельсинки
+
+В VPS Хельсинки 1 vCPU и около 1 ГиБ памяти. Бот работает как лёгкая служба
+systemd на Ubuntu 24.04. Он опрашивает Telegram исходящими запросами, поэтому
+для бота не нужны отдельный домен и входящий порт. GitHub Actions проверяет
+каждый push в `main`. Таймер на VPS примерно раз в минуту проверяет результат
+workflow для текущего коммита `main` и устанавливает только успешно проверенный
+коммит. VPS сам забирает код по HTTPS, ключ SSH в GitHub не требуется.
+
+После первого ручного запуска из предыдущего раздела установите таймер из
+корневого каталога исходников. Команды рассчитаны на первую установку.
+
+```sh
+sudo git init --bare /opt/message-classifier/source.git
+sudo install -d /opt/message-classifier/releases /usr/local/libexec \
+  /etc/systemd/system/message-classifier.service.d
+sudo ln -s /opt/message-classifier /opt/message-classifier/current
+sudo install -m 0644 deploy/update-release.py /usr/local/libexec/message-classifier-update.py
+sudo install -m 0644 deploy/release-directory.conf \
+  /etc/systemd/system/message-classifier.service.d/release-directory.conf
+sudo install -m 0644 deploy/message-classifier-update.service \
+  deploy/message-classifier-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now message-classifier-update.timer
+sudo systemctl start message-classifier-update.service
+```
+
+После push откройте Actions → Release to Helsinki. После успешной проверки
+сверьте SHA с именем каталога, покажите ответ на `/help` в Telegram и проверьте
+состояние службы.
+
+```sh
+readlink -f /opt/message-classifier/current
+sudo journalctl -u message-classifier-update.service -n 25 --no-pager
+systemctl is-active message-classifier.service
+```
+
+Таймер сохраняет прежний выпуск и при сбое запуска возвращает его и ставит
+обновления на паузу. Виртуальное окружение общее. Изменения в
+`requirements.txt` требуют ручного обновления окружения и базового файла
+`/opt/message-classifier/requirements.txt` после проверки совместимости.
+
+### Откат и восстановление
+
+Остановите таймер, дождитесь завершения активного обновления и укажите полный
+SHA предыдущего рабочего выпуска. Для возврата к исходной установке используйте
+`/opt/message-classifier` как каталог выпуска.
+
+```sh
+sudo touch /opt/message-classifier/deploy-paused
+sudo systemctl stop message-classifier-update.timer
+while systemctl is-active --quiet message-classifier-update.service || [ "$(systemctl is-active message-classifier-update.service)" = activating ]; do sleep 1; done
+release=/opt/message-classifier/releases/ПОЛНЫЙ_SHA
+test -f "$release/bot/__main__.py" &&
+  sudo ln -s "$release" /opt/message-classifier/.rollback-next &&
+  sudo mv -Tf /opt/message-classifier/.rollback-next /opt/message-classifier/current &&
+  sudo systemctl restart message-classifier.service
+```
+
+Ответ `/help` подтверждает, что бот снова читает и отправляет сообщения.
+После исправления в `main` удалите файл паузы и запустите таймер снова.
+
+Перед резервным копированием SQLite остановите службу. Сохраните каталог
+`/var/lib/private/message-classifier` целиком в закрытом хранилище, затем
+запустите службу. Для восстановления остановите службу, верните копию этого
+каталога с исходными правами и запустите службу снова. Проверьте `/history`
+с тестового аккаунта. При переносе на новый VPS сначала установите службу
+по инструкции выше и перенесите `/etc/message-classifier.env` отдельно
+с правами `0600`. Токен, ключ OpenAI и базу не добавляйте в Git.
