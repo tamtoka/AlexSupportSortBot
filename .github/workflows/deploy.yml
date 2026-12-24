@@ -1,0 +1,79 @@
+name: Validate and deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bot/**"
+      - "database/**"
+      - "llm/**"
+      - "prompts/**"
+      - "requirements.txt"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: message-classifier-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Python application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile Python modules
+        run: python -m compileall -q bot database llm
+
+  deploy:
+    name: Deploy to Helsinki VPS
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          test -n "$VPS_SSH_KEY"
+          test -n "$VPS_KNOWN_HOSTS"
+          install -m 700 -d ~/.ssh
+          printf '%s\\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Update application and restart service
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          test -n "$VPS_HOST"
+          test -n "$VPS_USER"
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'set -eu
+            APP_DIR=/opt/message-classifier
+            EXPECTED_ORIGIN=https://github.com/tamtoka/AlexSupportSortBot.git
+            test -d "$APP_DIR/.git" || { echo "Expected an existing Git checkout at $APP_DIR; refusing to initialize or overwrite it automatically."; exit 1; }
+            cd "$APP_DIR"
+            ACTUAL_ORIGIN=$(git remote get-url origin)
+            test "$ACTUAL_ORIGIN" = "$EXPECTED_ORIGIN" || { echo "Unexpected origin remote; refusing deployment."; exit 1; }
+            git fetch origin main
+            git checkout -B main origin/main
+            python3 -m venv .venv
+            .venv/bin/python -m pip install -r requirements.txt
+            sudo -n systemctl restart message-classifier.service
+            sudo -n systemctl is-active --quiet message-classifier.service
+          '
